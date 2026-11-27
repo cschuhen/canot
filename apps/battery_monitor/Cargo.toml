@@ -58,7 +58,7 @@ ina226 = { version = "0.3.0", features = [] }
 #shared-bus = { version = "0.2.5", features =  ["cortex-m"] }
 #bxcan = "0.7.0"
 heapless = "0.8"
-j1939-async = { path = "../../../j1939/j1939-async", version = "0.1.0-alpha1",features=["embassy"] }
+j1939-async = { path = "../../../j1939/j1939-async", version = "0.1.0-alpha1", features = ["embassy", "defmt"] }
 stm32g4 = { path = "../../bsp/stm32g4" }
 #stm32f1 = { path = "../../bsp/stm32f1" }
 #stm32-device-signature = { version = "0.3.3", features = ["stm32f1"] }

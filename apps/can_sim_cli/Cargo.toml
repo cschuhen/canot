@@ -1,0 +1,13 @@
+[package]
+name = "can_sim_cli"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Standalone SocketCAN traffic generator for Boat NMEA2000 and Battery Monitor simulation"
+readme = "README.md"
+
+[dependencies]
+console_core = { path = "../../crates/console_core", features = ["std"] }
+clap = { version = "4", features = ["derive"] }
+socketcan = "3"
+embedded-can = "0.4"

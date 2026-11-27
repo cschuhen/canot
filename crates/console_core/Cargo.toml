@@ -1,0 +1,24 @@
+[package]
+name = "console_core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Shared no_std core state, signal cache, derived calculators, persistence model, and CAN simulator for CANOT console"
+readme = "README.md"
+
+[features]
+default = []
+alloc = ["dep:serde_json"]
+std = ["alloc", "serde/std", "serde_json?/std"]
+
+[dependencies]
+units = { path = "../../../units", features = ["serde"] }
+j1939-async = { path = "../../../j1939/j1939-async" }
+iso11783-data = { path = "../../../j1939/iso11783-data", features = ["decode", "serde"] }
+embedded-can = "0.4"
+heapless = { version = "0.8", features = ["serde"] }
+serde = { version = "1", default-features = false, features = ["derive"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"], optional = true }
+
+[dev-dependencies]
+serde_json = "1"
