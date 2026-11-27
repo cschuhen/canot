@@ -1,0 +1,41 @@
+[package]
+name        = "esp32_console"
+version     = "0.1.0"
+edition     = "2024"
+authors     = ["Corey Schuhen <cschuhen@gmail.com>"]
+description = "CANOT touchscreen console app for the Waveshare ESP32-S3-Touch-LCD-5."
+license     = "MIT"
+
+[features]
+default = []
+# Enable for standalone deployment so CAN starts automatically on boot
+# (disconnects USB-Serial-JTAG on GPIO19/GPIO20).
+auto-can = []
+
+[dependencies]
+ws-esp32-s3-touch-lcd-5 = { git = "https://github.com/cschuhen/ESP32-S3-Touch-LCD-5.git", features = ["embedded-graphics"] }
+# Local relative path alternative for offline / unpushed BSP development:
+# ws-esp32-s3-touch-lcd-5 = { path = "../../../esp32-touch-5/crates/ws-esp32-s3-touch-lcd-5", features = ["embedded-graphics"] }
+
+esp-hal                = { version = "=1.0.0-rc.0", features = ["esp32s3", "unstable", "psram"] }
+esp-hal-embassy        = { version = "0.9.1",  features = ["esp32s3"] }
+esp-backtrace          = { version = "0.18.1", features = ["esp32s3", "panic-handler", "println"] }
+esp-println            = { version = "0.16.1", features = ["esp32s3", "log-04"] }
+esp-bootloader-esp-idf = { version = "0.3",    features = ["esp32s3"] }
+esp-alloc              = "0.9"
+
+embassy-executor       = "0.7"
+embassy-sync           = "0.8"
+embassy-time           = "0.4"
+embedded-can           = "0.4"
+embedded-graphics      = "0.8"
+heapless               = "0.8"
+log                    = "0.4"
+
+[profile.release]
+opt-level     = "s"
+lto           = "fat"
+codegen-units = 1
+panic         = "abort"
+strip         = "debuginfo"
+debug         = 1

@@ -1,0 +1,17 @@
+[build]
+target = "xtensa-esp32s3-none-elf"
+
+[target.xtensa-esp32s3-none-elf]
+rustflags = [
+    "-C", "link-arg=-Tlinkall.x",
+    "-C", "link-arg=-nostartfiles",
+]
+runner = "espflash flash --flash-mode qio --flash-freq 80mhz --monitor"
+
+[unstable]
+build-std = ["alloc", "core"]
+
+[env]
+# Mandatory for the Waveshare ESP32-S3-Touch-LCD-5 (8 MiB Octal PSRAM).
+ESP_HAL_CONFIG_PSRAM_MODE = "octal"
+ESP_LOG = "info"
