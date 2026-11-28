@@ -199,6 +199,7 @@ async fn main(spawner: embassy_executor::Spawner) {
 
     let mut was_pressed = false;
     let mut last_pt: (u16, u16) = (0, 0);
+    let mut press_t0: Option<Instant> = None;
 
     loop {
         let loop_t0 = Instant::now();
@@ -231,12 +232,12 @@ async fn main(spawner: embassy_executor::Spawner) {
 
         // 4) Poll GT911 touchscreen with Pressed / Held / Released transitions
         let prev_screen = ui.screen;
-        let prev_pressed = ui.pressed_target;
         let mut touch_action = ConsoleAction::None;
         match board.touch.poll().await {
             Ok(Some(pt)) => {
                 let xy = (pt.x, pt.y);
                 if !was_pressed {
+                    press_t0 = Some(loop_t0);
                     touch_action =
                         ui.handle_touch(&mut config, &mut node, now_ms, TouchEvent::Pressed(xy.0, xy.1));
                     was_pressed = true;
@@ -301,16 +302,26 @@ async fn main(spawner: embassy_executor::Spawner) {
 
         // Render immediately on touch actions/screen transitions or at 1 Hz for telemetry.
         let telemetry_due = now_ms.saturating_sub(last_render_ms) >= TELEMETRY_RENDER_MS;
-        let render_now = touch_action != ConsoleAction::None
-            || ui.screen != prev_screen
-            || (ui.screen == ConsoleScreen::Dashboard && ui.pressed_target != prev_pressed)
-            || telemetry_due;
+        let interactive_change = touch_action != ConsoleAction::None || ui.screen != prev_screen;
+        let render_now = interactive_change || telemetry_due;
 
         if render_now {
             let rt0 = Instant::now();
             if ui.render_frame(&mut board.framebuffer, &config, &node, now_ms) {
                 board.framebuffer.flip();
                 last_render_duration_ms = rt0.elapsed().as_millis() as u32;
+            }
+            if interactive_change {
+                let total_ms = press_t0
+                    .take()
+                    .map_or(last_render_duration_ms, |t0| t0.elapsed().as_millis() as u32);
+                log::info!(
+                    "touch: screen={:?} action={:?} render={} ms total={} ms",
+                    ui.screen,
+                    touch_action,
+                    last_render_duration_ms,
+                    total_ms
+                );
             }
             last_render_ms = Instant::now().as_millis();
         }
