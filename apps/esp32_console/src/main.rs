@@ -232,6 +232,7 @@ async fn main(spawner: embassy_executor::Spawner) {
 
         // 4) Poll GT911 touchscreen with Pressed / Held / Released transitions
         let prev_screen = ui.screen;
+        let prev_dirty_gen = ui.dirty.generation;
         let mut touch_action = ConsoleAction::None;
         match board.touch.poll().await {
             Ok(Some(pt)) => {
@@ -302,7 +303,9 @@ async fn main(spawner: embassy_executor::Spawner) {
 
         // Render immediately on touch actions/screen transitions or at 1 Hz for telemetry.
         let telemetry_due = now_ms.saturating_sub(last_render_ms) >= TELEMETRY_RENDER_MS;
-        let interactive_change = touch_action != ConsoleAction::None || ui.screen != prev_screen;
+        let interactive_change = touch_action != ConsoleAction::None
+            || ui.screen != prev_screen
+            || ui.dirty.generation != prev_dirty_gen;
         let render_now = interactive_change || telemetry_due;
 
         if render_now {

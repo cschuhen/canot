@@ -78,6 +78,7 @@ pub fn fnv1a_bytes(seed: u32, data: &[u8]) -> u32 {
 /// Per-buffer dirty-hash state guaranteeing Buf A and Buf B stay bit-identical to `render_full`.
 pub struct DoubleBufferDirty {
     pub buf_idx: usize,
+    pub generation: u32,
     pub needs_full: [bool; 2],
     pub header_hash: [u32; 2],
     pub rx_hash: [u32; 2],
@@ -98,6 +99,7 @@ impl DoubleBufferDirty {
     pub const fn new() -> Self {
         Self {
             buf_idx: 0,
+            generation: 0,
             needs_full: [true, true],
             header_hash: [0; 2],
             rx_hash: [0; 2],
@@ -110,6 +112,7 @@ impl DoubleBufferDirty {
     }
 
     pub fn invalidate_both(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
         self.needs_full = [true, true];
         self.header_hash = [0; 2];
         self.rx_hash = [0; 2];

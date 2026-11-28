@@ -170,6 +170,36 @@ pub struct TileViewData {
     pub in_redline: bool,
 }
 
+impl TileViewData {
+    /// Construct a `TileViewData` from string slices (useful for tests and hosts without `heapless`).
+    pub fn from_strs(
+        label: &str,
+        number: &str,
+        unit: &str,
+        stale: bool,
+        is_hero: bool,
+        widget: WidgetKind,
+    ) -> Self {
+        let mut lbl = heapless::String::new();
+        let _ = lbl.push_str(label);
+        let mut num = heapless::String::new();
+        let _ = num.push_str(number);
+        let mut u = heapless::String::new();
+        let _ = u.push_str(unit);
+        Self {
+            label: lbl,
+            number: num,
+            unit: u,
+            stale,
+            is_hero,
+            widget,
+            norm_fraction: None,
+            redline_frac: 1.0,
+            in_redline: false,
+        }
+    }
+}
+
 /// Safe strictly-interior rectangle inside a 10px-radius, 2px-stroke tile card
 /// excluding the top label header strip (`y + 28`).
 #[inline]
@@ -181,6 +211,136 @@ pub fn tile_inner_rect(rect: Rectangle) -> Rectangle {
             rect.size.height.saturating_sub(36),
         ),
     )
+}
+
+/// Return up to two strictly-opaque cross-rectangles inscribed inside a rounded rectangle of `radius`.
+pub fn rounded_exclusion_rects(rect: Rectangle, radius: u32) -> [Option<Rectangle>; 2] {
+    let inset = radius.saturating_add(1);
+    let two_inset = inset.saturating_mul(2);
+    let h_rect = (rect.size.height > two_inset).then(|| {
+        Rectangle::new(
+            Point::new(rect.top_left.x, rect.top_left.y + inset as i32),
+            Size::new(rect.size.width, rect.size.height - two_inset),
+        )
+    });
+    let v_rect = (rect.size.width > two_inset).then(|| {
+        Rectangle::new(
+            Point::new(rect.top_left.x + inset as i32, rect.top_left.y),
+            Size::new(rect.size.width - two_inset, rect.size.height),
+        )
+    });
+    [h_rect, v_rect]
+}
+
+/// Push the strictly-opaque cross-rectangles inscribed inside a rounded rectangle of `radius`,
+/// leaving all four rounded outer corner triangles to receive background fills.
+pub fn push_rounded_exclusion<const N: usize>(
+    out: &mut heapless::Vec<Rectangle, N>,
+    rect: Rectangle,
+    radius: u32,
+) {
+    for r in rounded_exclusion_rects(rect, radius).into_iter().flatten() {
+        let _ = out.push(r);
+    }
+}
+
+/// Fill `area` with `color`, skipping pixels covered by `excluded` via a zero-heap strip sweep.
+pub fn fill_bg_excluding_rects<D: DrawTarget<Color = Rgb565>>(
+    target: &mut D,
+    area: Rectangle,
+    excluded: &[Rectangle],
+    color: Rgb565,
+) {
+    if area.is_zero_sized() {
+        return;
+    }
+    if excluded.is_empty() {
+        let _ = target.fill_solid(&area, color);
+        return;
+    }
+
+    let ax0 = area.top_left.x;
+    let ay0 = area.top_left.y;
+    let ax1 = ax0 + area.size.width as i32;
+    let ay1 = ay0 + area.size.height as i32;
+
+    let mut clipped: heapless::Vec<(i32, i32, i32, i32), 48> = heapless::Vec::new();
+    let mut ys: heapless::Vec<i32, 98> = heapless::Vec::new();
+    let _ = ys.push(ay0);
+    let _ = ys.push(ay1);
+
+    for ex in excluded {
+        let x0 = ex.top_left.x.max(ax0);
+        let y0 = ex.top_left.y.max(ay0);
+        let x1 = (ex.top_left.x + ex.size.width as i32).min(ax1);
+        let y1 = (ex.top_left.y + ex.size.height as i32).min(ay1);
+        if x0 < x1 && y0 < y1 && clipped.push((x0, y0, x1, y1)).is_ok() {
+            let _ = ys.push(y0);
+            let _ = ys.push(y1);
+        }
+    }
+
+    if clipped.is_empty() {
+        let _ = target.fill_solid(&area, color);
+        return;
+    }
+
+    ys.sort_unstable();
+    let mut x_spans: heapless::Vec<(i32, i32), 48> = heapless::Vec::new();
+
+    for w in ys.windows(2) {
+        let y0 = w[0];
+        let y1 = w[1];
+        if y1 <= y0 {
+            continue;
+        }
+        let h = (y1 - y0) as u32;
+        x_spans.clear();
+        for &(ex0, ey0, ex1, ey1) in &clipped {
+            if ey0 <= y0 && ey1 >= y1 {
+                let _ = x_spans.push((ex0, ex1));
+            }
+        }
+        x_spans.sort_unstable_by_key(|&(sx0, _)| sx0);
+
+        let mut cur_x = ax0;
+        for &(sx0, sx1) in &x_spans {
+            if sx0 > cur_x {
+                let span = Rectangle::new(Point::new(cur_x, y0), Size::new((sx0 - cur_x) as u32, h));
+                let _ = target.fill_solid(&span, color);
+            }
+            if sx1 > cur_x {
+                cur_x = sx1;
+            }
+        }
+        if cur_x < ax1 {
+            let span = Rectangle::new(Point::new(cur_x, y0), Size::new((ax1 - cur_x) as u32, h));
+            let _ = target.fill_solid(&span, color);
+        }
+    }
+}
+
+/// Compute the tight horizontal band covering the centered number inside a `NumericCard`
+/// without touching the bottom-right unit label.
+pub fn numeric_value_rect(inner: Rectangle, is_hero: bool, has_unit: bool) -> Option<Rectangle> {
+    let mid_y = inner.top_left.y + (inner.size.height as i32 - 18) / 2;
+    let half_h: i32 = if is_hero { 24 } else { 17 };
+    let y0 = mid_y - half_h;
+    let y1 = mid_y + half_h;
+    let inner_top = inner.top_left.y;
+    let inner_bottom = inner.top_left.y + inner.size.height as i32;
+    let max_bottom = if has_unit {
+        inner_bottom - 20
+    } else {
+        inner_bottom
+    };
+    if y0 < inner_top || y1 > max_bottom || y1 <= y0 {
+        return None;
+    }
+    Some(Rectangle::new(
+        Point::new(inner.top_left.x, y0),
+        Size::new(inner.size.width, (y1 - y0) as u32),
+    ))
 }
 
 fn draw_card_frame<D: DrawTarget<Color = Rgb565>>(
@@ -254,14 +414,33 @@ pub fn draw_tile<D: DrawTarget<Color = Rgb565>>(
     }
 
     let inner = tile_inner_rect(rect);
-    if value_dirty && !outline_dirty {
-        let _ = target.fill_solid(&inner, bg);
-    }
-
     match view.widget {
-        WidgetKind::NumericCard => draw_numeric_inner(target, inner, view, val_col),
-        WidgetKind::BarGauge => draw_bar_gauge_inner(target, inner, view, val_col),
-        WidgetKind::ArcDial => draw_arc_dial_inner(target, inner, view, val_col),
+        WidgetKind::NumericCard => {
+            let mut draw_unit = outline_dirty;
+            if value_dirty && !outline_dirty {
+                if let Some(band) =
+                    numeric_value_rect(inner, view.is_hero, !view.unit.is_empty())
+                {
+                    let _ = target.fill_solid(&band, bg);
+                } else {
+                    let _ = target.fill_solid(&inner, bg);
+                    draw_unit = true;
+                }
+            }
+            draw_numeric_inner(target, inner, view, val_col, draw_unit);
+        }
+        WidgetKind::BarGauge => {
+            if value_dirty && !outline_dirty {
+                let _ = target.fill_solid(&inner, bg);
+            }
+            draw_bar_gauge_inner(target, inner, view, val_col);
+        }
+        WidgetKind::ArcDial => {
+            if value_dirty && !outline_dirty {
+                let _ = target.fill_solid(&inner, bg);
+            }
+            draw_arc_dial_inner(target, inner, view, val_col);
+        }
     }
 }
 
@@ -270,6 +449,7 @@ fn draw_numeric_inner<D: DrawTarget<Color = Rgb565>>(
     inner: Rectangle,
     view: &TileViewData,
     val_col: Rgb565,
+    draw_unit: bool,
 ) {
     let font = if view.is_hero && view.number.len() <= 7 {
         &FONT_HERO
@@ -289,7 +469,7 @@ fn draw_numeric_inner<D: DrawTarget<Color = Rgb565>>(
         val_col,
     );
 
-    if !view.unit.is_empty() {
+    if draw_unit && !view.unit.is_empty() {
         draw_text_aligned(
             target,
             &FONT_UI,

@@ -22,7 +22,8 @@ use crate::theme::{
     CARD_HERO_BG, FONT_LABEL, FONT_TITLE, FONT_UI, GREEN_OK, HEADER_BG, TEXT_DIM, TEXT_PRI,
 };
 use crate::widgets::{
-    draw_button, draw_tile, tile_rect, ButtonIcon, TileViewData, SCREEN_H, SCREEN_W, TOP_BAR_H,
+    draw_button, draw_tile, fill_bg_excluding_rects, push_rounded_exclusion, tile_rect,
+    ButtonIcon, TileViewData, SCREEN_H, SCREEN_W, TOP_BAR_H,
 };
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -1073,21 +1074,45 @@ impl ConsoleUi {
         h_rx = fnv1a_bytes(h_rx, &node.err_count.to_le_bytes());
 
         if need_bg {
-            let _ = Rectangle::new(
-                Point::new(0, TOP_BAR_H),
-                Size::new(SCREEN_W, SCREEN_H - TOP_BAR_H as u32),
-            )
-            .into_styled(PrimitiveStyleBuilder::new().fill_color(BG).build())
-            .draw(target);
+            let mut excl: heapless::Vec<Rectangle, 48> = heapless::Vec::new();
+            for tile in page.tiles.iter().take(MAX_TILES_PER_PAGE) {
+                let rect = tile_rect(
+                    page.cols,
+                    page.rows,
+                    tile.col,
+                    tile.row,
+                    tile.col_span,
+                    tile.row_span,
+                );
+                push_rounded_exclusion(&mut excl, rect, 10);
+            }
+            fill_bg_excluding_rects(
+                target,
+                Rectangle::new(
+                    Point::new(0, TOP_BAR_H),
+                    Size::new(SCREEN_W, SCREEN_H - TOP_BAR_H as u32),
+                ),
+                &excl,
+                BG,
+            );
         }
 
         let header_dirty = need_bg || self.dirty.header_hash[bi] != h_hdr;
         let rx_dirty = header_dirty || self.dirty.rx_hash[bi] != h_rx;
 
         if header_dirty {
-            let _ = Rectangle::new(Point::zero(), Size::new(SCREEN_W, TOP_BAR_H as u32))
-                .into_styled(PrimitiveStyleBuilder::new().fill_color(HEADER_BG).build())
-                .draw(target);
+            let mut hdr_excl: heapless::Vec<Rectangle, 8> = heapless::Vec::new();
+            for tgt in [UiTarget::PrevPage, UiTarget::NextPage, UiTarget::OpenMenu] {
+                if let Some(r) = self.target_rect(config, tgt) {
+                    push_rounded_exclusion(&mut hdr_excl, r, 8);
+                }
+            }
+            fill_bg_excluding_rects(
+                target,
+                Rectangle::new(Point::zero(), Size::new(SCREEN_W, TOP_BAR_H as u32)),
+                &hdr_excl,
+                HEADER_BG,
+            );
 
             if let Some(r) = self.target_rect(config, UiTarget::PrevPage) {
                 draw_button(
@@ -1190,6 +1215,7 @@ impl ConsoleUi {
             let view = self.build_tile_view(tile, config, node, now_ms);
 
             let mut ho = fnv1a_bytes(0x811c_9dc5, view.label.as_bytes());
+            ho = fnv1a_bytes(ho, view.unit.as_bytes());
             ho = fnv1a_bytes(ho, &[view.stale as u8, view.is_hero as u8, view.in_redline as u8, view.widget as u8]);
             ho = fnv1a_bytes(ho, &rect.top_left.x.to_le_bytes());
             ho = fnv1a_bytes(ho, &rect.top_left.y.to_le_bytes());
@@ -1392,9 +1418,171 @@ impl ConsoleUi {
             ),
             _ => Rectangle::new(Point::zero(), Size::new(SCREEN_W, SCREEN_H)),
         };
-        let _ = bg_rect
-            .into_styled(PrimitiveStyleBuilder::new().fill_color(BG).build())
-            .draw(target);
+
+        let mut excl: heapless::Vec<Rectangle, 48> = heapless::Vec::new();
+        match self.screen {
+            ConsoleScreen::BootDisclaimer => {
+                push_rounded_exclusion(
+                    &mut excl,
+                    Rectangle::new(Point::new(24, 24), Size::new(752, 240)),
+                    10,
+                );
+                for tgt in [
+                    UiTarget::StartSimBoat,
+                    UiTarget::StartSimBatt,
+                    UiTarget::StartCan,
+                ] {
+                    if let Some(r) = self.target_rect(config, tgt) {
+                        push_rounded_exclusion(&mut excl, r, 8);
+                    }
+                }
+            }
+            ConsoleScreen::MainMenu => {
+                for tgt in [
+                    UiTarget::MenuPages,
+                    UiTarget::MenuUnits,
+                    UiTarget::MenuBus,
+                    UiTarget::MenuResetCharge,
+                    UiTarget::MenuUsbFlash,
+                ] {
+                    if let Some(r) = self.target_rect(config, tgt) {
+                        push_rounded_exclusion(&mut excl, r, 8);
+                    }
+                }
+                push_rounded_exclusion(
+                    &mut excl,
+                    Rectangle::new(Point::new(28, 412), Size::new(744, 48)),
+                    8,
+                );
+            }
+            ConsoleScreen::PageEditor => {
+                let page = self.editor_page(config);
+                let mut occupied = [[false; 6]; 6];
+                for tile in &page.tiles {
+                    let r = tile_rect(
+                        page.cols,
+                        page.rows,
+                        tile.col,
+                        tile.row,
+                        tile.col_span,
+                        tile.row_span,
+                    );
+                    push_rounded_exclusion(&mut excl, r, 10);
+                    for dr in 0..tile.row_span {
+                        for dc in 0..tile.col_span {
+                            let cc = (tile.col + dc) as usize;
+                            let rr = (tile.row + dr) as usize;
+                            if cc < 6 && rr < 6 {
+                                occupied[rr][cc] = true;
+                            }
+                        }
+                    }
+                }
+                for row in 0..page.rows {
+                    for col in 0..page.cols {
+                        if (col as usize) < 6
+                            && (row as usize) < 6
+                            && occupied[row as usize][col as usize]
+                        {
+                            continue;
+                        }
+                        let r = tile_rect(page.cols, page.rows, col, row, 1, 1);
+                        push_rounded_exclusion(&mut excl, r, 10);
+                    }
+                }
+            }
+            ConsoleScreen::TileEditor => {
+                for tgt in [
+                    UiTarget::TilePickSignal,
+                    UiTarget::TileWidget(WidgetKind::NumericCard),
+                    UiTarget::TileWidget(WidgetKind::BarGauge),
+                    UiTarget::TileWidget(WidgetKind::ArcDial),
+                    UiTarget::TileSpan(1, 1),
+                    UiTarget::TileSpan(2, 1),
+                    UiTarget::TileSpan(1, 2),
+                    UiTarget::TileSpan(2, 2),
+                    UiTarget::TileSave,
+                ] {
+                    if let Some(r) = self.target_rect(config, tgt) {
+                        push_rounded_exclusion(&mut excl, r, 8);
+                    }
+                }
+                if self.editing_tile_idx.is_some() {
+                    if let Some(r) = self.target_rect(config, UiTarget::TileDelete) {
+                        push_rounded_exclusion(&mut excl, r, 8);
+                    }
+                }
+            }
+            ConsoleScreen::SignalPicker => {
+                for &g in PickerGroup::ALL {
+                    if let Some(r) = self.target_rect(config, UiTarget::PickerGroup(g)) {
+                        push_rounded_exclusion(&mut excl, r, 8);
+                    }
+                }
+                let entries = group_entries(self.picker_group);
+                let visible_rows = entries
+                    .len()
+                    .saturating_sub(self.picker_scroll)
+                    .min(PICKER_ROWS_PER_PAGE);
+                for row in 0..visible_rows {
+                    if let Some(r) = self.target_rect(config, UiTarget::PickerItem(row)) {
+                        push_rounded_exclusion(&mut excl, r, 8);
+                    }
+                }
+                for tgt in [UiTarget::PickerPrev, UiTarget::PickerNext] {
+                    if let Some(r) = self.target_rect(config, tgt) {
+                        push_rounded_exclusion(&mut excl, r, 8);
+                    }
+                }
+            }
+            ConsoleScreen::UnitSettings => {
+                for tgt in [
+                    UiTarget::PresetMetricAu,
+                    UiTarget::PresetNautical,
+                    UiTarget::PresetImperial,
+                    UiTarget::UnitSpeedCycle,
+                    UiTarget::UnitTempCycle,
+                    UiTarget::UnitPressureCycle,
+                    UiTarget::UnitDepthCycle,
+                ] {
+                    if let Some(r) = self.target_rect(config, tgt) {
+                        push_rounded_exclusion(&mut excl, r, 8);
+                    }
+                }
+            }
+            ConsoleScreen::BusSettings => {
+                for tgt in [
+                    UiTarget::SwitchProfile,
+                    UiTarget::ToggleBusMode,
+                    UiTarget::ResetTrips,
+                ] {
+                    if let Some(r) = self.target_rect(config, tgt) {
+                        push_rounded_exclusion(&mut excl, r, 8);
+                    }
+                }
+                push_rounded_exclusion(
+                    &mut excl,
+                    Rectangle::new(Point::new(28, 286), Size::new(744, 160)),
+                    10,
+                );
+            }
+            ConsoleScreen::BatteryResetConfirm => {
+                push_rounded_exclusion(
+                    &mut excl,
+                    Rectangle::new(Point::new(100, 68), Size::new(600, 336)),
+                    12,
+                );
+            }
+            ConsoleScreen::UsbFlashConfirm => {
+                push_rounded_exclusion(
+                    &mut excl,
+                    Rectangle::new(Point::new(100, 82), Size::new(600, 316)),
+                    12,
+                );
+            }
+            ConsoleScreen::Dashboard => {}
+        }
+        fill_bg_excluding_rects(target, bg_rect, &excl, BG);
 
         match self.screen {
             ConsoleScreen::BootDisclaimer => {
