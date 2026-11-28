@@ -1073,9 +1073,12 @@ impl ConsoleUi {
         h_rx = fnv1a_bytes(h_rx, &node.err_count.to_le_bytes());
 
         if need_bg {
-            let _ = Rectangle::new(Point::zero(), Size::new(SCREEN_W, SCREEN_H))
-                .into_styled(PrimitiveStyleBuilder::new().fill_color(BG).build())
-                .draw(target);
+            let _ = Rectangle::new(
+                Point::new(0, TOP_BAR_H),
+                Size::new(SCREEN_W, SCREEN_H - TOP_BAR_H as u32),
+            )
+            .into_styled(PrimitiveStyleBuilder::new().fill_color(BG).build())
+            .draw(target);
         }
 
         let header_dirty = need_bg || self.dirty.header_hash[bi] != h_hdr;
@@ -1377,7 +1380,19 @@ impl ConsoleUi {
             return true;
         }
 
-        let _ = Rectangle::new(Point::zero(), Size::new(SCREEN_W, SCREEN_H))
+        let bg_rect = match self.screen {
+            ConsoleScreen::MainMenu
+            | ConsoleScreen::PageEditor
+            | ConsoleScreen::TileEditor
+            | ConsoleScreen::SignalPicker
+            | ConsoleScreen::UnitSettings
+            | ConsoleScreen::BusSettings => Rectangle::new(
+                Point::new(0, TOP_BAR_H),
+                Size::new(SCREEN_W, SCREEN_H - TOP_BAR_H as u32),
+            ),
+            _ => Rectangle::new(Point::zero(), Size::new(SCREEN_W, SCREEN_H)),
+        };
+        let _ = bg_rect
             .into_styled(PrimitiveStyleBuilder::new().fill_color(BG).build())
             .draw(target);
 
