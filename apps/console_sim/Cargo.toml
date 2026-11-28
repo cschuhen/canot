@@ -1,0 +1,18 @@
+[package]
+name = "console_sim"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "PC SDL2/Wayland simulator, SocketCAN client, headless PNG snapshot & dirty-rect equivalence harness for CANOT console"
+readme = "README.md"
+
+[dependencies]
+console_core = { path = "../../crates/console_core", features = ["std"] }
+console_ui = { path = "../../crates/console_ui", features = ["std"] }
+units = { path = "../../../units" }
+embedded-graphics = "0.8"
+embedded-graphics-simulator = "0.8"
+embedded-can = "0.4"
+socketcan = "3"
+image = { version = "0.25", default-features = false, features = ["png"] }
+clap = { version = "4", features = ["derive"] }
