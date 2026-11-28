@@ -130,7 +130,7 @@ pub fn verify_dual_buffer_equivalence(
     ref_ui.sim_active = ui.sim_active;
     ref_ui.can_active = ui.can_active;
     ref_ui.status_msg = ui.status_msg.clone();
-    ref_ui.pressed_pt = ui.pressed_pt;
+    ref_ui.pressed_target = ui.pressed_target;
 
     let mut ref_disp = SimulatorDisplay::<Rgb565>::new(Size::new(SCREEN_W, SCREEN_H));
     ref_ui.render_full(&mut ref_disp, config, node, now_ms);

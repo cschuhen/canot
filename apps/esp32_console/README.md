@@ -1,36 +1,34 @@
 # esp32_console
 
-CANOT touchscreen console firmware for the **Waveshare ESP32-S3-Touch-LCD-5** (800×480 RGB565 IPS + GT911 capacitive touch + CH422G I/O expander + 250 kbit/s CAN/TWAI).
+CANOT marine & battery touchscreen console firmware for the **Waveshare ESP32-S3-Touch-LCD-5** (800×480 RGB565 IPS + GT911 capacitive touch + CH422G I/O expander + 250 kbit/s `TWAI0` + 16 MiB SPI Flash persistence).
 
-## Features
+## Architecture & Features
 
-- **Display & Touch:** Uses `ws-esp32-s3-touch-lcd-5` (double-buffered Octal PSRAM framebuffer, DRAM GDMA bounce-buffer ring, `embedded-graphics` `DrawTarget`, and async GT911 touch polling).
-- **Placeholder Dashboard UI (`src/ui.rs`):**
-  - Header bar with CAN bus bitrate status (`250 kbps`).
-  - Live CAN RX/TX frame counters and last received CAN ID / payload hex readout.
-  - Last touch `(x, y)` readout.
-  - Touch buttons: **SEND PING** (transmits a test CAN frame `0x123`), **RESET STATS**, and **BLINK BL** (tests CH422G backlight control).
-- **CAN Interface (`TWAI0` @ 250 kbit/s):**
-  - Switches CH422G `USB_SEL` (`EXIO5`) to CAN mode (`board.expander.set_usb_sel(true).await`).
-  - Runs `esp_hal::twai` in async mode (`GPIO19` = `CAN_RX`, `GPIO20` = `CAN_TX`, `BaudRate::B250K`, `TwaiMode::Normal`).
-
-> **Note on USB vs CAN:** On the Waveshare ESP32-S3-Touch-LCD-5, `GPIO19`/`GPIO20` are muxed between USB-Serial-JTAG and the CAN transceiver via CH422G `USB_SEL` (`EXIO5`). Once the firmware switches `USB_SEL` to CAN, the USB-Serial-JTAG console disconnects. Hold the **BOOT** button while pressing **RESET** if you need to re-enter ROM download mode for flashing.
+- **Core & UI (`console_core` + `console_ui`):**
+  - 2-frame dirty-rect `embedded-graphics` + `u8g2-fonts` + `embedded-iconoir` UI running over double-buffered 8 MiB Octal PSRAM (`ws-esp32-s3-touch-lcd-5`).
+  - Dual-mode **Boot Disclaimer** (`SIM: BOAT N2K`, `SIM: BATTERY`, or `START CAN BUS`).
+  - Runtime spanning grid (`4×3` `NumericCard`, `BarGauge`, `ArcDial`), Page/Tile Editor, 5-group Signal Picker, Unit Presets (`Metric AU` / `Nautical` / `Imperial`) + per-category overrides, Bus/Profile/Trip management, Battery Monitor charge-reset confirmation (`PGN 0x00CB00`), and USB Flash reboot modal.
+- **Persistent Storage (`src/storage.rs`):**
+  - Pure-Rust wear-leveled `sequential-storage` over 256 KiB at `0x00FB_0000..0x00FF_0000` (strictly after the default 16 MiB `factory` partition) via `esp-storage::FlashStorage`.
+  - Saves `config/system.json`, `config/units.json`, `config/pages.json`, and wear-leveled `state/trip.json` atomically (`#0..#n` chunks + `#meta` commit key).
+  - Masks Core 1's `DMA_OUT_CH0` `out_eof` interrupt (`2 ms` settle) before Flash reads/writes/erases so Core 1 never contends with MSPI cache lockouts.
+- **USB vs CAN (`--features auto-can`):**
+  - **Default build:** boots on `BootDisclaimer` with `USB_SEL = false` so `espflash` and USB serial logs work on `/dev/ttyACM0`. Tapping **START CAN BUS** flips `USB_SEL = true` and starts `TWAI0` @ 250 kbps.
+  - **`--features auto-can`:** enables CAN immediately on cold boot and opens the Dashboard directly (`ConsoleScreen::UsbFlashConfirm` flips `USB_SEL = false` and performs `software_reset()` so `espflash` can reconnect without hardware buttons).
 
 ## Build & Flash
 
-Requires the Espressif Rust toolchain (`espup install`) and `espflash`.
+Requires the Espressif Rust toolchain (`source ~/export-esp.sh`) and `espflash`:
 
 ```sh
-cd ~/rust/canot/apps/esp32_console
+source /home/cschuhen/export-esp.sh
+cd /home/cschuhen/rust/canot/apps/esp32_console
+
+# Default (USB-ready boot with SIM + START CAN buttons):
 cargo +esp build --release
 cargo +esp run --release
-```
 
-### Local BSP Development
-
-By default, `Cargo.toml` pulls `ws-esp32-s3-touch-lcd-5` from GitHub. To build against a local checkout without pushing, uncomment the `path = "../../../esp32-touch-5/crates/ws-esp32-s3-touch-lcd-5"` line in `Cargo.toml` (and comment out the `git` line), or pass a Cargo patch override on the command line:
-
-```sh
-cargo +esp build --release \
-  --config 'patch."https://github.com/cschuhen/ESP32-S3-Touch-LCD-5.git".ws-esp32-s3-touch-lcd-5.path="../../../esp32-touch-5/crates/ws-esp32-s3-touch-lcd-5"'
+# Standalone CAN deployment (auto-starts TWAI0 on cold boot):
+cargo +esp build --release --features auto-can
+cargo +esp run --release --features auto-can
 ```

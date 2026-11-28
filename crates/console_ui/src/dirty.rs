@@ -85,6 +85,7 @@ pub struct DoubleBufferDirty {
     pub tile_outline_hash: [[u32; MAX_TILES_PER_PAGE]; 2],
     pub tile_value_hash: [[u32; MAX_TILES_PER_PAGE]; 2],
     pub screen_hash: [u32; 2],
+    pub sub_panel_hash: [u32; 2],
 }
 
 impl Default for DoubleBufferDirty {
@@ -104,6 +105,7 @@ impl DoubleBufferDirty {
             tile_outline_hash: [[0; MAX_TILES_PER_PAGE]; 2],
             tile_value_hash: [[0; MAX_TILES_PER_PAGE]; 2],
             screen_hash: [0; 2],
+            sub_panel_hash: [0; 2],
         }
     }
 
@@ -115,6 +117,7 @@ impl DoubleBufferDirty {
         self.tile_outline_hash = [[0; MAX_TILES_PER_PAGE]; 2];
         self.tile_value_hash = [[0; MAX_TILES_PER_PAGE]; 2];
         self.screen_hash = [0; 2];
+        self.sub_panel_hash = [0; 2];
     }
 
     #[inline]

@@ -16,7 +16,7 @@ use units::catalog as ucat;
 use units::{CategoryId, PresetId, Unit};
 
 use crate::catalog::{group_entries, signal_range_si, source_default_label, PickerGroup};
-use crate::dirty::{fnv1a_bytes, CountingDrawTarget, DoubleBufferDirty};
+use crate::dirty::{fnv1a_bytes, DoubleBufferDirty};
 use crate::theme::{
     draw_text_aligned, draw_wrapped_lines, ACCENT, AMBER, BG, BORDER, BORDER_STALE, CARD_BG,
     CARD_HERO_BG, FONT_LABEL, FONT_TITLE, FONT_UI, GREEN_OK, HEADER_BG, TEXT_DIM, TEXT_PRI,
@@ -114,7 +114,7 @@ pub enum UiTarget {
     CancelModal,
 }
 
-const HEADER_RX_RECT: Rectangle = Rectangle::new(Point::new(520, 8), Size::new(136, 32));
+const HEADER_RX_RECT: Rectangle = Rectangle::new(Point::new(528, 8), Size::new(128, 32));
 const PICKER_ROWS_PER_PAGE: usize = 5;
 
 pub struct ConsoleUi {
@@ -128,7 +128,7 @@ pub struct ConsoleUi {
     pub sim_active: bool,
     pub can_active: bool,
     pub status_msg: heapless::String<48>,
-    pub pressed_pt: Option<Point>,
+    pub pressed_target: Option<UiTarget>,
     pub dirty: DoubleBufferDirty,
 }
 
@@ -160,7 +160,7 @@ impl ConsoleUi {
             sim_active: false,
             can_active: false,
             status_msg,
-            pressed_pt: None,
+            pressed_target: None,
             dirty: DoubleBufferDirty::new(),
         }
     }
@@ -643,14 +643,14 @@ impl ConsoleUi {
                     let cur = config.system.active_page_idx as usize;
                     config.system.active_page_idx = if cur == 0 { (n - 1) as u8 } else { (cur - 1) as u8 };
                 }
-                ConsoleAction::SaveConfig
+                ConsoleAction::None
             }
             UiTarget::NextPage => {
                 let n = config.pages.len();
                 if n > 0 {
                     config.system.active_page_idx = ((config.system.active_page_idx as usize + 1) % n) as u8;
                 }
-                ConsoleAction::SaveConfig
+                ConsoleAction::None
             }
             UiTarget::OpenMenu => {
                 self.screen = ConsoleScreen::MainMenu;
@@ -983,17 +983,12 @@ impl ConsoleUi {
     ) -> ConsoleAction {
         match ev {
             TouchEvent::Pressed(x, y) | TouchEvent::Held(x, y) => {
-                let pt = Point::new(x as i32, y as i32);
-                if self.pressed_pt != Some(pt) {
-                    self.pressed_pt = Some(pt);
-                    self.dirty.invalidate_both();
-                }
+                self.pressed_target = self.hit_target(config, Point::new(x as i32, y as i32));
                 ConsoleAction::None
             }
             TouchEvent::Released(x, y) => {
+                self.pressed_target = None;
                 let rel = Point::new(x as i32, y as i32);
-                self.pressed_pt = None;
-                self.dirty.invalidate_both();
                 if let Some(target) = self.hit_target(config, rel) {
                     return self.apply_target(config, node, target);
                 }
@@ -1002,8 +997,8 @@ impl ConsoleUi {
         }
     }
 
-    fn is_pressed(&self, rect: Rectangle) -> bool {
-        self.pressed_pt.map_or(false, |p| rect.contains(p))
+    fn is_pressed_target(&self, target: UiTarget) -> bool {
+        self.pressed_target == Some(target)
     }
 
     fn draw_top_header<D: DrawTarget<Color = Rgb565>>(
@@ -1035,7 +1030,7 @@ impl ConsoleUi {
 
         if let Some((bt, lbl)) = back_target {
             if let Some(r) = self.target_rect(config, bt) {
-                draw_button(target, r, lbl, false, false, self.is_pressed(r), None);
+                draw_button(target, r, lbl, false, false, false, None);
             }
         }
     }
@@ -1052,7 +1047,12 @@ impl ConsoleUi {
         let need_bg = force_full || self.dirty.needs_full[bi];
         let page = self.active_page(config);
 
-        let pressed_bits = self.pressed_pt.map_or(0u32, |p| ((p.x as u32) << 16) ^ (p.y as u32));
+        let pressed_dash: u8 = match self.pressed_target {
+            Some(UiTarget::PrevPage) => 1,
+            Some(UiTarget::NextPage) => 2,
+            Some(UiTarget::OpenMenu) => 3,
+            _ => 0,
+        };
 
         // Compute header hash (excluding rx_count)
         let mut h_hdr = fnv1a_bytes(0x517c_c1b7, page.title.as_bytes());
@@ -1065,9 +1065,9 @@ impl ConsoleUi {
                 config.system.active_profile as u8,
                 self.sim_active as u8,
                 self.can_active as u8,
+                pressed_dash,
             ],
         );
-        h_hdr = fnv1a_bytes(h_hdr, &pressed_bits.to_le_bytes());
 
         let mut h_rx = fnv1a_bytes(0x9e37_79b9, &node.rx_count.to_le_bytes());
         h_rx = fnv1a_bytes(h_rx, &node.err_count.to_le_bytes());
@@ -1087,7 +1087,15 @@ impl ConsoleUi {
                 .draw(target);
 
             if let Some(r) = self.target_rect(config, UiTarget::PrevPage) {
-                draw_button(target, r, "", false, false, self.is_pressed(r), Some(ButtonIcon::NavLeft));
+                draw_button(
+                    target,
+                    r,
+                    "",
+                    false,
+                    false,
+                    self.is_pressed_target(UiTarget::PrevPage),
+                    Some(ButtonIcon::NavLeft),
+                );
             }
             let mut title_line: heapless::String<48> = heapless::String::new();
             let _ = write!(
@@ -1107,10 +1115,18 @@ impl ConsoleUi {
                 TEXT_PRI,
             );
             if let Some(r) = self.target_rect(config, UiTarget::NextPage) {
-                draw_button(target, r, "", false, false, self.is_pressed(r), Some(ButtonIcon::NavRight));
+                draw_button(
+                    target,
+                    r,
+                    "",
+                    false,
+                    false,
+                    self.is_pressed_target(UiTarget::NextPage),
+                    Some(ButtonIcon::NavRight),
+                );
             }
             // Bus status badge sits cleanly right next to '>' button, outside HEADER_RX_RECT.
-            let pill = Rectangle::new(Point::new(428, 12), Size::new(34, 24));
+            let pill = Rectangle::new(Point::new(424, 12), Size::new(34, 24));
             let pill_col = if self.can_active { GREEN_OK } else { ACCENT };
             draw_text_aligned(
                 target,
@@ -1129,7 +1145,7 @@ impl ConsoleUi {
                     "MENU",
                     false,
                     false,
-                    self.is_pressed(r),
+                    self.is_pressed_target(UiTarget::OpenMenu),
                     Some(ButtonIcon::Settings),
                 );
             }
@@ -1173,7 +1189,9 @@ impl ConsoleUi {
             let mut ho = fnv1a_bytes(0x811c_9dc5, view.label.as_bytes());
             ho = fnv1a_bytes(ho, &[view.stale as u8, view.is_hero as u8, view.in_redline as u8, view.widget as u8]);
             ho = fnv1a_bytes(ho, &rect.top_left.x.to_le_bytes());
+            ho = fnv1a_bytes(ho, &rect.top_left.y.to_le_bytes());
             ho = fnv1a_bytes(ho, &rect.size.width.to_le_bytes());
+            ho = fnv1a_bytes(ho, &rect.size.height.to_le_bytes());
             new_out_hashes[i] = ho;
 
             let mut hv = fnv1a_bytes(0x517c_c1b7, view.number.as_bytes());
@@ -1202,20 +1220,11 @@ impl ConsoleUi {
         wrote
     }
 
-    fn compute_non_dash_hash(
-        &self,
-        config: &ConsoleConfig,
-        node: &ConsoleBusNode,
-        now_ms: u64,
-    ) -> u32 {
+    fn compute_non_dash_hash(&self, config: &ConsoleConfig) -> u32 {
         let mut h = fnv1a_bytes(0x811c_9dc5, &[self.screen as u8, self.editor_page_idx, self.picker_group as u8]);
         h = fnv1a_bytes(h, &self.picker_scroll.to_le_bytes());
         h = fnv1a_bytes(h, &[self.reset_element.unwrap_or(255) as u8, config.system.active_profile as u8, config.system.bus_mode as u8, config.unit_profile.base_preset as u8]);
         h = fnv1a_bytes(h, self.status_msg.as_bytes());
-        if let Some(p) = self.pressed_pt {
-            h = fnv1a_bytes(h, &p.x.to_le_bytes());
-            h = fnv1a_bytes(h, &p.y.to_le_bytes());
-        }
         match self.screen {
             ConsoleScreen::TileEditor => {
                 h = fnv1a_bytes(
@@ -1230,14 +1239,6 @@ impl ConsoleUi {
                     ],
                 );
             }
-            ConsoleScreen::MainMenu | ConsoleScreen::BusSettings => {
-                h = fnv1a_bytes(h, &node.rx_count.to_le_bytes());
-                h = fnv1a_bytes(h, &node.tx_count.to_le_bytes());
-                h = fnv1a_bytes(h, &node.trips.distance_m.to_bits().to_le_bytes());
-            }
-            ConsoleScreen::SignalPicker => {
-                h = fnv1a_bytes(h, &(now_ms / 500).to_le_bytes());
-            }
             ConsoleScreen::UnitSettings => {
                 for cat in [CategoryId::SpeedVessel, CategoryId::Temperature, CategoryId::Pressure, CategoryId::Depth] {
                     if let Some(fmt) = config.unit_profile.format_si(cat, 0.0) {
@@ -1250,6 +1251,92 @@ impl ConsoleUi {
         h
     }
 
+    fn compute_sub_panel_hash(&self, node: &ConsoleBusNode) -> u32 {
+        match self.screen {
+            ConsoleScreen::MainMenu => {
+                let mut h = fnv1a_bytes(0x517c_c1b7, self.status_msg.as_bytes());
+                h = fnv1a_bytes(h, &node.rx_count.to_le_bytes());
+                fnv1a_bytes(h, &node.tx_count.to_le_bytes())
+            }
+            ConsoleScreen::BusSettings => {
+                let mut h = fnv1a_bytes(0x517c_c1b7, &[node.claimed_address().unwrap_or(255)]);
+                h = fnv1a_bytes(h, &node.rx_count.to_le_bytes());
+                h = fnv1a_bytes(h, &node.tx_count.to_le_bytes());
+                h = fnv1a_bytes(h, &node.err_count.to_le_bytes());
+                h = fnv1a_bytes(h, &node.trips.fuel_used_m3.to_bits().to_le_bytes());
+                h = fnv1a_bytes(h, &node.trips.distance_m.to_bits().to_le_bytes());
+                fnv1a_bytes(h, &node.trips.engine_run_s.to_bits().to_le_bytes())
+            }
+            _ => 0,
+        }
+    }
+
+    fn draw_main_menu_footer_text<D: DrawTarget<Color = Rgb565>>(
+        &self,
+        target: &mut D,
+        node: &ConsoleBusNode,
+    ) {
+        let mut ftxt: heapless::String<80> = heapless::String::new();
+        let _ = write!(
+            ftxt,
+            "STATUS: {}   RX: {}   TX: {}",
+            self.status_msg.as_str(),
+            node.rx_count,
+            node.tx_count
+        );
+        draw_text_aligned(
+            target,
+            &FONT_LABEL,
+            ftxt.as_str(),
+            Point::new(400, 436),
+            VerticalPosition::Center,
+            HorizontalAlignment::Center,
+            ACCENT,
+        );
+    }
+
+    fn draw_bus_stats_text<D: DrawTarget<Color = Rgb565>>(
+        &self,
+        target: &mut D,
+        node: &ConsoleBusNode,
+    ) {
+        let mut l1: heapless::String<64> = heapless::String::new();
+        let _ = write!(
+            l1,
+            "Claimed Addr: {:?}   RX: {}   TX: {}   Errors: {}",
+            node.claimed_address(),
+            node.rx_count,
+            node.tx_count,
+            node.err_count
+        );
+        draw_text_aligned(
+            target,
+            &FONT_UI,
+            l1.as_str(),
+            Point::new(48, 316),
+            VerticalPosition::Top,
+            HorizontalAlignment::Left,
+            TEXT_PRI,
+        );
+        let mut l2: heapless::String<64> = heapless::String::new();
+        let _ = write!(
+            l2,
+            "Trips: Fuel {:.2} L | Dist {:.2} km | Eng {:.2} h",
+            node.trips.fuel_used_m3 * 1000.0,
+            node.trips.distance_m / 1000.0,
+            node.trips.engine_run_s / 3600.0
+        );
+        draw_text_aligned(
+            target,
+            &FONT_UI,
+            l2.as_str(),
+            Point::new(48, 366),
+            VerticalPosition::Top,
+            HorizontalAlignment::Left,
+            ACCENT,
+        );
+    }
+
     fn draw_non_dashboard<D: DrawTarget<Color = Rgb565>>(
         &mut self,
         target: &mut D,
@@ -1259,9 +1346,35 @@ impl ConsoleUi {
         force_full: bool,
     ) -> bool {
         let bi = self.dirty.begin_frame();
-        let h = self.compute_non_dash_hash(config, node, now_ms);
-        if !force_full && !self.dirty.needs_full[bi] && self.dirty.screen_hash[bi] == h {
+        let h = self.compute_non_dash_hash(config);
+        let sub_hash = self.compute_sub_panel_hash(node);
+        let need_full = force_full || self.dirty.needs_full[bi] || self.dirty.screen_hash[bi] != h;
+        let sub_dirty = !need_full && sub_hash != 0 && self.dirty.sub_panel_hash[bi] != sub_hash;
+        if !need_full && !sub_dirty {
             return false;
+        }
+
+        if sub_dirty {
+            match self.screen {
+                ConsoleScreen::MainMenu => {
+                    let _ = target.fill_solid(
+                        &Rectangle::new(Point::new(32, 416), Size::new(736, 40)),
+                        CARD_BG,
+                    );
+                    self.draw_main_menu_footer_text(target, node);
+                }
+                ConsoleScreen::BusSettings => {
+                    let _ = target.fill_solid(
+                        &Rectangle::new(Point::new(34, 292), Size::new(732, 148)),
+                        CARD_BG,
+                    );
+                    self.draw_bus_stats_text(target, node);
+                }
+                _ => {}
+            }
+            self.dirty.sub_panel_hash[bi] = sub_hash;
+            self.dirty.commit_frame(true);
+            return true;
         }
 
         let _ = Rectangle::new(Point::zero(), Size::new(SCREEN_W, SCREEN_H))
@@ -1324,7 +1437,7 @@ impl ConsoleUi {
                     (UiTarget::StartCan, "START CAN BUS", false, Some(ButtonIcon::Settings)),
                 ] {
                     if let Some(r) = self.target_rect(config, tgt) {
-                        draw_button(target, r, lbl, active, false, self.is_pressed(r), ico);
+                        draw_button(target, r, lbl, active, false, false, ico);
                     }
                 }
             }
@@ -1343,7 +1456,7 @@ impl ConsoleUi {
                     (UiTarget::MenuUsbFlash, "REBOOT TO USB FLASH", false, Some(ButtonIcon::Usb)),
                 ] {
                     if let Some(r) = self.target_rect(config, tgt) {
-                        draw_button(target, r, lbl, false, danger, self.is_pressed(r), ico);
+                        draw_button(target, r, lbl, false, danger, false, ico);
                     }
                 }
 
@@ -1357,23 +1470,7 @@ impl ConsoleUi {
                             .build(),
                     )
                     .draw(target);
-                let mut ftxt: heapless::String<80> = heapless::String::new();
-                let _ = write!(
-                    ftxt,
-                    "STATUS: {}   RX: {}   TX: {}",
-                    self.status_msg.as_str(),
-                    node.rx_count,
-                    node.tx_count
-                );
-                draw_text_aligned(
-                    target,
-                    &FONT_LABEL,
-                    ftxt.as_str(),
-                    Point::new(400, 436),
-                    VerticalPosition::Center,
-                    HorizontalAlignment::Center,
-                    ACCENT,
-                );
+                self.draw_main_menu_footer_text(target, node);
             }
             ConsoleScreen::PageEditor => {
                 let _ = Rectangle::new(Point::zero(), Size::new(SCREEN_W, TOP_BAR_H as u32))
@@ -1387,7 +1484,7 @@ impl ConsoleUi {
                     .draw(target);
 
                 if let Some(r) = self.target_rect(config, UiTarget::EditorPagePrev) {
-                    draw_button(target, r, "", false, false, self.is_pressed(r), Some(ButtonIcon::NavLeft));
+                    draw_button(target, r, "", false, false, false, Some(ButtonIcon::NavLeft));
                 }
                 let page = self.editor_page(config);
                 let mut pt: heapless::String<36> = heapless::String::new();
@@ -1408,15 +1505,15 @@ impl ConsoleUi {
                     TEXT_PRI,
                 );
                 if let Some(r) = self.target_rect(config, UiTarget::EditorPageNext) {
-                    draw_button(target, r, "", false, false, self.is_pressed(r), Some(ButtonIcon::NavRight));
+                    draw_button(target, r, "", false, false, false, Some(ButtonIcon::NavRight));
                 }
                 if config.pages.len() < MAX_PAGES {
                     if let Some(r) = self.target_rect(config, UiTarget::EditorAddPage) {
-                        draw_button(target, r, "NEW PAGE", false, false, self.is_pressed(r), Some(ButtonIcon::Plus));
+                        draw_button(target, r, "NEW PAGE", false, false, false, Some(ButtonIcon::Plus));
                     }
                 }
                 if let Some(r) = self.target_rect(config, UiTarget::EditorBack) {
-                    draw_button(target, r, "DONE", true, false, self.is_pressed(r), Some(ButtonIcon::Check));
+                    draw_button(target, r, "DONE", true, false, false, Some(ButtonIcon::Check));
                 }
 
                 // Draw existing tiles + '+' empty cells
@@ -1523,7 +1620,7 @@ impl ConsoleUi {
                         "SOURCE: {}   (TAP TO CHANGE)",
                         source_default_label(self.draft_tile.source)
                     );
-                    draw_button(target, r, sline.as_str(), false, false, self.is_pressed(r), Some(ButtonIcon::Edit));
+                    draw_button(target, r, sline.as_str(), false, false, false, Some(ButtonIcon::Edit));
                 }
 
                 draw_text_aligned(
@@ -1547,7 +1644,7 @@ impl ConsoleUi {
                             lbl,
                             self.draft_tile.widget == kind,
                             false,
-                            self.is_pressed(r),
+                            false,
                             None,
                         );
                     }
@@ -1581,7 +1678,7 @@ impl ConsoleUi {
                             if fits { lbl } else { "NO FIT" },
                             active,
                             false,
-                            fits && self.is_pressed(r),
+                            false,
                             None,
                         );
                     }
@@ -1589,11 +1686,11 @@ impl ConsoleUi {
 
                 if self.editing_tile_idx.is_some() {
                     if let Some(r) = self.target_rect(config, UiTarget::TileDelete) {
-                        draw_button(target, r, "DELETE TILE", false, true, self.is_pressed(r), Some(ButtonIcon::Trash));
+                        draw_button(target, r, "DELETE TILE", false, true, false, Some(ButtonIcon::Trash));
                     }
                 }
                 if let Some(r) = self.target_rect(config, UiTarget::TileSave) {
-                    draw_button(target, r, "SAVE TILE", true, false, self.is_pressed(r), Some(ButtonIcon::Check));
+                    draw_button(target, r, "SAVE TILE", true, false, false, Some(ButtonIcon::Check));
                 }
             }
             ConsoleScreen::SignalPicker => {
@@ -1611,7 +1708,7 @@ impl ConsoleUi {
                             g.label(),
                             self.picker_group == g,
                             false,
-                            self.is_pressed(r),
+                            false,
                             None,
                         );
                     }
@@ -1641,13 +1738,13 @@ impl ConsoleUi {
                             line.as_str(),
                             self.draft_tile.source == entry.source,
                             false,
-                            self.is_pressed(r),
+                            false,
                             None,
                         );
                     }
                 }
                 if let Some(r) = self.target_rect(config, UiTarget::PickerPrev) {
-                    draw_button(target, r, "PREV", false, false, self.is_pressed(r), Some(ButtonIcon::NavLeft));
+                    draw_button(target, r, "PREV", false, false, false, Some(ButtonIcon::NavLeft));
                 }
                 let mut pg_lbl: heapless::String<24> = heapless::String::new();
                 let total_pages = (entries.len() + PICKER_ROWS_PER_PAGE - 1) / PICKER_ROWS_PER_PAGE;
@@ -1663,7 +1760,7 @@ impl ConsoleUi {
                     TEXT_DIM,
                 );
                 if let Some(r) = self.target_rect(config, UiTarget::PickerNext) {
-                    draw_button(target, r, "NEXT", false, false, self.is_pressed(r), Some(ButtonIcon::NavRight));
+                    draw_button(target, r, "NEXT", false, false, false, Some(ButtonIcon::NavRight));
                 }
             }
             ConsoleScreen::UnitSettings => {
@@ -1694,7 +1791,7 @@ impl ConsoleUi {
                             lbl,
                             config.unit_profile.base_preset == p,
                             false,
-                            self.is_pressed(r),
+                            false,
                             None,
                         );
                     }
@@ -1720,7 +1817,7 @@ impl ConsoleUi {
                         let sym = fmt.as_ref().map_or("?", |f| f.unit_text.as_str());
                         let mut lbl: heapless::String<36> = heapless::String::new();
                         let _ = write!(lbl, "{}: {}", name, sym);
-                        draw_button(target, r, lbl.as_str(), false, false, self.is_pressed(r), None);
+                        draw_button(target, r, lbl.as_str(), false, false, false, None);
                     }
                 }
             }
@@ -1742,7 +1839,7 @@ impl ConsoleUi {
                         lbl,
                         config.system.active_profile == AppProfile::BatteryMonitor,
                         false,
-                        self.is_pressed(r),
+                        false,
                         None,
                     );
                 }
@@ -1757,12 +1854,12 @@ impl ConsoleUi {
                         lbl,
                         config.system.bus_mode == BusMode::Active,
                         false,
-                        self.is_pressed(r),
+                        false,
                         None,
                     );
                 }
                 if let Some(r) = self.target_rect(config, UiTarget::ResetTrips) {
-                    draw_button(target, r, "RESET TRIP ACCUMULATORS", false, false, self.is_pressed(r), Some(ButtonIcon::Trash));
+                    draw_button(target, r, "RESET TRIP ACCUMULATORS", false, false, false, Some(ButtonIcon::Trash));
                 }
 
                 let card = Rectangle::new(Point::new(28, 286), Size::new(744, 160));
@@ -1775,41 +1872,7 @@ impl ConsoleUi {
                             .build(),
                     )
                     .draw(target);
-                let mut l1: heapless::String<64> = heapless::String::new();
-                let _ = write!(
-                    l1,
-                    "Claimed Addr: {:?}   RX: {}   TX: {}   Errors: {}",
-                    node.claimed_address(),
-                    node.rx_count,
-                    node.tx_count,
-                    node.err_count
-                );
-                draw_text_aligned(
-                    target,
-                    &FONT_UI,
-                    l1.as_str(),
-                    Point::new(48, 316),
-                    VerticalPosition::Top,
-                    HorizontalAlignment::Left,
-                    TEXT_PRI,
-                );
-                let mut l2: heapless::String<64> = heapless::String::new();
-                let _ = write!(
-                    l2,
-                    "Trips: Fuel {:.2} L | Dist {:.2} km | Eng {:.2} h",
-                    node.trips.fuel_used_m3 * 1000.0,
-                    node.trips.distance_m / 1000.0,
-                    node.trips.engine_run_s / 3600.0
-                );
-                draw_text_aligned(
-                    target,
-                    &FONT_UI,
-                    l2.as_str(),
-                    Point::new(48, 366),
-                    VerticalPosition::Top,
-                    HorizontalAlignment::Left,
-                    ACCENT,
-                );
+                self.draw_bus_stats_text(target, node);
             }
             ConsoleScreen::BatteryResetConfirm => {
                 let modal = Rectangle::new(Point::new(100, 68), Size::new(600, 336));
@@ -1858,14 +1921,14 @@ impl ConsoleUi {
                     (UiTarget::ResetElemAll, "ALL", self.reset_element.is_none()),
                 ] {
                     if let Some(r) = self.target_rect(config, tgt) {
-                        draw_button(target, r, lbl, sel, false, self.is_pressed(r), None);
+                        draw_button(target, r, lbl, sel, false, false, None);
                     }
                 }
                 if let Some(r) = self.target_rect(config, UiTarget::CancelModal) {
-                    draw_button(target, r, "CANCEL", false, false, self.is_pressed(r), None);
+                    draw_button(target, r, "CANCEL", false, false, false, None);
                 }
                 if let Some(r) = self.target_rect(config, UiTarget::ConfirmChargeReset) {
-                    draw_button(target, r, "RESET TO 0", false, true, self.is_pressed(r), Some(ButtonIcon::Warning));
+                    draw_button(target, r, "RESET TO 0", false, true, false, Some(ButtonIcon::Warning));
                 }
             }
             ConsoleScreen::UsbFlashConfirm => {
@@ -1898,10 +1961,10 @@ impl ConsoleUi {
                     TEXT_PRI,
                 );
                 if let Some(r) = self.target_rect(config, UiTarget::CancelModal) {
-                    draw_button(target, r, "CANCEL", false, false, self.is_pressed(r), None);
+                    draw_button(target, r, "CANCEL", false, false, false, None);
                 }
                 if let Some(r) = self.target_rect(config, UiTarget::ConfirmUsbFlash) {
-                    draw_button(target, r, "REBOOT USB", false, true, self.is_pressed(r), Some(ButtonIcon::Usb));
+                    draw_button(target, r, "REBOOT USB", false, true, false, Some(ButtonIcon::Usb));
                 }
             }
             ConsoleScreen::Dashboard => {}
@@ -1909,6 +1972,7 @@ impl ConsoleUi {
 
         self.dirty.needs_full[bi] = false;
         self.dirty.screen_hash[bi] = h;
+        self.dirty.sub_panel_hash[bi] = sub_hash;
         self.dirty.commit_frame(true);
         true
     }
@@ -1937,13 +2001,9 @@ impl ConsoleUi {
         node: &ConsoleBusNode,
         now_ms: u64,
     ) -> bool {
-        let mut detector = CountingDrawTarget::new(target);
-        let wrote = match self.screen {
-            ConsoleScreen::Dashboard => {
-                self.draw_dashboard(&mut detector, config, node, now_ms, false)
-            }
-            _ => self.draw_non_dashboard(&mut detector, config, node, now_ms, false),
-        };
-        wrote && detector.pixels_written > 0
+        match self.screen {
+            ConsoleScreen::Dashboard => self.draw_dashboard(target, config, node, now_ms, false),
+            _ => self.draw_non_dashboard(target, config, node, now_ms, false),
+        }
     }
 }

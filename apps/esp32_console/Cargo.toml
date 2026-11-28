@@ -13,9 +13,12 @@ default = []
 auto-can = []
 
 [dependencies]
-ws-esp32-s3-touch-lcd-5 = { git = "https://github.com/cschuhen/ESP32-S3-Touch-LCD-5.git", features = ["embedded-graphics"] }
+console_core = { path = "../../crates/console_core", features = ["alloc"] }
+console_ui   = { path = "../../crates/console_ui" }
+
+# ws-esp32-s3-touch-lcd-5 = { git = "https://github.com/cschuhen/ESP32-S3-Touch-LCD-5.git", features = ["embedded-graphics"] }
 # Local relative path alternative for offline / unpushed BSP development:
-# ws-esp32-s3-touch-lcd-5 = { path = "../../../esp32-touch-5/crates/ws-esp32-s3-touch-lcd-5", features = ["embedded-graphics"] }
+ws-esp32-s3-touch-lcd-5 = { path = "../../../esp32-touch-5/crates/ws-esp32-s3-touch-lcd-5", features = ["embedded-graphics"] }
 
 esp-hal                = { version = "=1.0.0-rc.0", features = ["esp32s3", "unstable", "psram"] }
 esp-hal-embassy        = { version = "0.9.1",  features = ["esp32s3"] }
@@ -23,8 +26,12 @@ esp-backtrace          = { version = "0.18.1", features = ["esp32s3", "panic-han
 esp-println            = { version = "0.16.1", features = ["esp32s3", "log-04"] }
 esp-bootloader-esp-idf = { version = "0.3",    features = ["esp32s3"] }
 esp-alloc              = "0.9"
+esp-storage            = { version = "0.7",    features = ["esp32s3"] }
+sequential-storage     = { version = "4",      features = ["alloc"] }
+embedded-storage       = "0.3"
+embedded-storage-async = "0.4"
 
-embassy-executor       = "0.7"
+embassy-executor       = { version = "0.7", features = ["task-arena-size-16384"] }
 embassy-sync           = "0.8"
 embassy-time           = "0.4"
 embedded-can           = "0.4"
